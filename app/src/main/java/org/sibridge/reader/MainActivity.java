@@ -3,18 +3,14 @@ package org.sibridge.reader;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.DownloadManager;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.text.InputType;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -38,7 +34,7 @@ import java.util.Set;
 public class MainActivity extends Activity implements BleClient.Listener, MeosSender.Listener {
 
     private static final int REQ_PERMS = 1001;
-    private static final String VERSION = "1.0.4";
+    private static final String VERSION = "1.0.5";
 
     private EditText hostField;
     private EditText portField;
@@ -56,7 +52,6 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
     private String updateTag;
     private String updateApkUrl;
     private String updateHtmlUrl;
-    private long updateDownloadId = -1;
 
     private String bleState = "disconnected";
     private String meosState = "not checked";
@@ -567,8 +562,9 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         new AlertDialog.Builder(this)
                 .setTitle("Update available")
                 .setMessage("Version " + updateTag + " is published on GitHub; this phone has " + VERSION + "."
-                        + "\n\nDownload it now? The APK installs over this app; settings and unsent cards are kept.")
-                .setPositiveButton("Download", (d, w) -> startUpdateDownload())
+                        + "\n\nDownload opens the APK in your browser; install it over this app —"
+                        + " settings and unsent cards are kept.")
+                .setPositiveButton("Download", (d, w) -> openUpdateDownload())
                 .setNeutralButton("Release page", (d, w) -> openUrl(updateHtmlUrl))
                 .setNegativeButton("Later", (d, w) -> prefs().edit()
                         .putString("dismissedUpdate", updateTag).apply())
@@ -592,87 +588,11 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         }
     }
 
-    private boolean canInstallApks() {
-        return Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
-    }
-
-    /** Downloads the release APK with the system DownloadManager and installs it when it lands. */
-    private void startUpdateDownload() {
+    /** Opens the release APK in the browser: the user taps once more to install it. */
+    private void openUpdateDownload() {
         if (updateApkUrl == null) return;
-        if (!canInstallApks()) {
-            log("allow \"install unknown apps\" for SI Bridge, then tap Update again");
-            toast("Allow installing unknown apps for SI Bridge");
-            try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + getPackageName())));
-            } catch (Exception e) {
-                log("cannot open the unknown-sources screen: " + e);
-            }
-            return;
-        }
-        try {
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(updateApkUrl));
-            req.setTitle("SI Bridge " + updateTag);
-            req.setDescription("Downloading the update");
-            req.setMimeType("application/vnd.android.package-archive");
-            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            req.setDestinationInExternalFilesDir(this, null, "si-bridge-" + updateTag + ".apk");
-            updateDownloadId = dm.enqueue(req);
-            prefs().edit().putLong("updateDownloadId", updateDownloadId).apply();
-            log("downloading " + updateTag + " — the installer opens when the download finishes");
-        } catch (Exception e) {
-            log("download could not start: " + e);
-        }
-    }
-
-    private final BroadcastReceiver downloadReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
-            long expected = prefs().getLong("updateDownloadId", -1);
-            if (id != expected && id != updateDownloadId) return;
-            installDownloaded(id);
-        }
-    };
-
-    private void installDownloaded(long id) {
-        DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-        Uri uri = null;
-        try {
-            uri = dm.getUriForDownloadedFile(id);
-        } catch (Exception e) {
-            log("cannot read the finished download: " + e);
-        }
-        if (uri == null) {
-            log("download finished — open the notification to install");
-            return;
-        }
-        Intent i = new Intent(Intent.ACTION_VIEW);
-        i.setDataAndType(uri, "application/vnd.android.package-archive");
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try {
-            startActivity(i);
-            log("installer opened — confirm the install");
-        } catch (Exception e) {
-            log("cannot open the installer: " + e + " (open the notification instead)");
-        }
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadReceiver, filter, Context.RECEIVER_EXPORTED);
-        else registerReceiver(downloadReceiver, filter);
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        try {
-            unregisterReceiver(downloadReceiver);
-        } catch (Exception ignored) { }
+        log("opening " + updateApkUrl + " in the browser — download it and tap install");
+        openUrl(updateApkUrl);
     }
 
     /** Writes uncaught exceptions to files/crash.txt so a field crash can be diagnosed later. */

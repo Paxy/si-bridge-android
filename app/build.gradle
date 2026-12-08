@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
-def appVersion = "1.0.4"
+def appVersion = "1.0.5"
 
 // Release signing is read from the environment so no key material ever lives in the repo.
 // Set SI_BRIDGE_KEYSTORE / SI_BRIDGE_KEYSTORE_PASSWORD / SI_BRIDGE_KEY_ALIAS /
@@ -19,7 +19,7 @@ android {
         applicationId "org.sibridge.reader"
         minSdk 24
         targetSdk 34
-        versionCode 14
+        versionCode 15
         versionName appVersion
     }
 
