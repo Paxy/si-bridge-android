@@ -2,12 +2,19 @@ package org.sibridge.reader;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -17,6 +24,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -30,7 +38,7 @@ import java.util.Set;
 public class MainActivity extends Activity implements BleClient.Listener, MeosSender.Listener {
 
     private static final int REQ_PERMS = 1001;
-    private static final String VERSION = "1.0.3";
+    private static final String VERSION = "1.0.4";
 
     private EditText hostField;
     private EditText portField;
@@ -44,6 +52,12 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Set<String> seenKeys = new HashSet<>();
     private final StringBuilder logBuf = new StringBuilder();
+    private Button updateButton;
+    private String updateTag;
+    private String updateApkUrl;
+    private String updateHtmlUrl;
+    private long updateDownloadId = -1;
+
     private String bleState = "disconnected";
     private String meosState = "not checked";
     private int sentCount = 0;
@@ -76,6 +90,7 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
                 + " Without that MeOS is not listening and a card has nowhere to go.");
         requestNeededPermissions();
         refreshStatus();
+        checkForUpdates(false);
     }
 
     private LinearLayout buildUi() {
@@ -216,6 +231,15 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         row3.addView(share, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row3.addView(clear, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(row3);
+
+        updateButton = new Button(this);
+        updateButton.setText("Check for updates");
+        updateButton.setOnClickListener(v -> guard("update check", () -> {
+            if (updateApkUrl != null) showUpdateDialog();
+            else checkForUpdates(true);
+        }));
+        root.addView(updateButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         statusView = new TextView(this);
         statusView.setTextSize(15);
@@ -503,6 +527,152 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         p.code = code;
         p.timeMs = ms;
         return p;
+    }
+
+    // ------------------------------------------------------------- updates
+
+    /** Asks GitHub for the newest release; with `interactive` every outcome is reported to the user. */
+    private void checkForUpdates(boolean interactive) {
+        if (interactive) log("checking GitHub for a newer release...");
+        UpdateChecker.check(VERSION, (release, error) -> ui.post(() -> {
+            if (error != null) {
+                log("update check failed: " + error);
+                if (interactive) toast("Update check failed: " + error);
+                return;
+            }
+            if (release == null || release.apkUrl == null) {
+                log("update check: the latest release carries no APK");
+                if (interactive) toast("No APK in the latest release");
+                return;
+            }
+            updateTag = release.tag;
+            updateApkUrl = release.apkUrl;
+            updateHtmlUrl = release.htmlUrl;
+            if (UpdateChecker.isNewer(release.tag, VERSION)) {
+                if (updateButton != null) updateButton.setText("Update to " + release.tag);
+                log("update available: " + release.tag + " (installed: " + VERSION + ")");
+                String dismissed = prefs().getString("dismissedUpdate", "");
+                if (interactive || !release.tag.equals(dismissed)) showUpdateDialog();
+            } else {
+                updateApkUrl = null;
+                if (updateButton != null) updateButton.setText("Check for updates");
+                log("up to date (" + VERSION + ")");
+                if (interactive) toast("You are on the latest version (" + VERSION + ")");
+            }
+        }));
+    }
+
+    private void showUpdateDialog() {
+        if (updateApkUrl == null) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Update available")
+                .setMessage("Version " + updateTag + " is published on GitHub; this phone has " + VERSION + "."
+                        + "\n\nDownload it now? The APK installs over this app; settings and unsent cards are kept.")
+                .setPositiveButton("Download", (d, w) -> startUpdateDownload())
+                .setNeutralButton("Release page", (d, w) -> openUrl(updateHtmlUrl))
+                .setNegativeButton("Later", (d, w) -> prefs().edit()
+                        .putString("dismissedUpdate", updateTag).apply())
+                .show();
+    }
+
+    private android.content.SharedPreferences prefs() {
+        return getSharedPreferences("sibridge", MODE_PRIVATE);
+    }
+
+    private void toast(String text) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+
+    private void openUrl(String url) {
+        if (url == null) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            log("cannot open " + url + ": " + e);
+        }
+    }
+
+    private boolean canInstallApks() {
+        return Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+    }
+
+    /** Downloads the release APK with the system DownloadManager and installs it when it lands. */
+    private void startUpdateDownload() {
+        if (updateApkUrl == null) return;
+        if (!canInstallApks()) {
+            log("allow \"install unknown apps\" for SI Bridge, then tap Update again");
+            toast("Allow installing unknown apps for SI Bridge");
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                log("cannot open the unknown-sources screen: " + e);
+            }
+            return;
+        }
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(updateApkUrl));
+            req.setTitle("SI Bridge " + updateTag);
+            req.setDescription("Downloading the update");
+            req.setMimeType("application/vnd.android.package-archive");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setDestinationInExternalFilesDir(this, null, "si-bridge-" + updateTag + ".apk");
+            updateDownloadId = dm.enqueue(req);
+            prefs().edit().putLong("updateDownloadId", updateDownloadId).apply();
+            log("downloading " + updateTag + " — the installer opens when the download finishes");
+        } catch (Exception e) {
+            log("download could not start: " + e);
+        }
+    }
+
+    private final BroadcastReceiver downloadReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+            long expected = prefs().getLong("updateDownloadId", -1);
+            if (id != expected && id != updateDownloadId) return;
+            installDownloaded(id);
+        }
+    };
+
+    private void installDownloaded(long id) {
+        DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+        Uri uri = null;
+        try {
+            uri = dm.getUriForDownloadedFile(id);
+        } catch (Exception e) {
+            log("cannot read the finished download: " + e);
+        }
+        if (uri == null) {
+            log("download finished — open the notification to install");
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(uri, "application/vnd.android.package-archive");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(i);
+            log("installer opened — confirm the install");
+        } catch (Exception e) {
+            log("cannot open the installer: " + e + " (open the notification instead)");
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(downloadReceiver, filter, Context.RECEIVER_EXPORTED);
+        else registerReceiver(downloadReceiver, filter);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        try {
+            unregisterReceiver(downloadReceiver);
+        } catch (Exception ignored) { }
     }
 
     /** Writes uncaught exceptions to files/crash.txt so a field crash can be diagnosed later. */

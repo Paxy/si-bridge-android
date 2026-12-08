@@ -16,7 +16,7 @@ Reader BT  --BLE-->  phone (this app)  --TCP-->  MeOS : port (default 10000)
 ## Download
 
 The installable, release-signed APK is attached to the latest
-[release](../../releases/latest) — `si-bridge-1.0.3.apk`. Min Android 7.0 (API 24),
+[release](../../releases/latest) — `si-bridge-1.0.4.apk`. Min Android 7.0 (API 24),
 works on Android 14 (targetSdk 34). No Google Play services, no runtime dependencies.
 
 ## What it does
@@ -51,6 +51,17 @@ client. One port serves one client at a time: use one port per readout point.
    a "Service/OFF" card (newer station type, purple sticker).
 3. When the status shows `station: ready`, insert an SI-Card.
 4. The log shows the card and the result of the transfer.
+
+## Updates
+
+The app asks GitHub for the latest release of this repository (once on start, and whenever
+"Check for updates" is tapped). If a newer version exists the button turns into
+"Update to vX.Y.Z" and a dialog offers the download. The APK is fetched with the system
+`DownloadManager` and handed straight to the installer, so an update is two taps — settings
+and the unsent-card queue are kept (same application id and signing key).
+
+The first time, Android asks for the "install unknown apps" permission for SI Bridge; the
+button then opens that exact settings screen. No store, no telemetry, no account.
 
 ## Testing without MeOS
 
@@ -87,7 +98,7 @@ export SI_BRIDGE_KEYSTORE_PASSWORD='…'
 export SI_BRIDGE_KEY_ALIAS=sibridge
 export SI_BRIDGE_KEY_PASSWORD='…'
 ./gradlew assembleRelease
-# -> app/build/outputs/apk/release/si-bridge-1.0.3.apk
+# -> app/build/outputs/apk/release/si-bridge-1.0.4.apk
 ```
 
 Without those variables `assembleRelease` still builds, but the APK stays unsigned and
