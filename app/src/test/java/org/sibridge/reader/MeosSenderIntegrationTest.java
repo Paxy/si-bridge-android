@@ -95,13 +95,13 @@ public class MeosSenderIntegrationTest {
         c.punches.add(punch(Card.TYPE_FINISH, 2, 37392_500));
         assertTrue(sender.enqueue(c));
 
-        assertTrue("kartica nije poslata: " + log, sent.await(8, TimeUnit.SECONDS));
+        assertTrue("card was not sent: " + log, sent.await(8, TimeUnit.SECONDS));
         acceptor.join(3000);
         sender.stop();
 
         if (failure.get() != null) throw failure.get();
         Parsed p = got.get();
-        assertTrue("server nije primio ništa", p != null);
+        assertTrue("the server received nothing", p != null);
         assertEquals(64, p.type);
         assertEquals(5, p.codeNo);              // only Clear is dropped, Check maps to code 3
         assertEquals(912345, p.cardNo);
@@ -128,8 +128,8 @@ public class MeosSenderIntegrationTest {
         sender.start();
         sender.enqueue(cardWithTwoPunches());
 
-        assertTrue("nije prijavio grešku: " + events, failed.await(8, TimeUnit.SECONDS));
-        assertTrue("razlog: " + events, events.toString().contains("MeOS IP nije podešen"));
+        assertTrue("no failure was reported: " + events, failed.await(8, TimeUnit.SECONDS));
+        assertTrue("reason: " + events, events.toString().contains("MeOS IP is not configured"));
         assertEquals(1, sender.pendingCount());
         sender.stop();
     }
@@ -166,7 +166,7 @@ public class MeosSenderIntegrationTest {
         acceptor.start();
         sender.kick();
 
-        assertTrue("worker je umro posle izuzetka u listeneru", sent.await(20, TimeUnit.SECONDS));
+        assertTrue("the worker died after a listener exception", sent.await(20, TimeUnit.SECONDS));
         sender.stop();
         server.close();
     }

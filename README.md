@@ -16,7 +16,7 @@ Reader BT  --BLE-->  phone (this app)  --TCP-->  MeOS : port (default 10000)
 ## Download
 
 The installable, release-signed APK is attached to the latest
-[release](../../releases/latest) — `si-bridge-1.0.2.apk`. Min Android 7.0 (API 24),
+[release](../../releases/latest) — `si-bridge-1.0.3.apk`. Min Android 7.0 (API 24),
 works on Android 14 (targetSdk 34). No Google Play services, no runtime dependencies.
 
 ## What it does
@@ -31,12 +31,12 @@ works on Android 14 (targetSdk 34). No Google Play services, no runtime dependen
 - Sends acoustic feedback to the station: `0x1110` 1 = OK (two short beeps),
   2 = error (four short beeps).
 - Cards that could not be delivered stay in a local queue (`pending.txt`), survive an app
-  restart, and are retried; the "Pošalji ponovo" button forces an immediate retry.
-- "Test kartica" generates a synthetic card (start 10:00, controls 31/32/33,
+  restart, and are retried; the "Resend" button forces an immediate retry.
+- "Test card" generates a synthetic card (start 10:00, controls 31/32/33,
   finish 10:37:12.5) so the MeOS side can be verified without a station.
-- "Nađi MeOS" probes port 10000 across the phone's own /24 and fills in the address it finds.
+- "Find MeOS" probes port 10000 across the phone's own /24 and fills in the address it finds.
 
-The UI is in Serbian; the protocol code is language-neutral.
+The UI and all log messages are in English.
 
 ## MeOS setup
 
@@ -46,10 +46,10 @@ client. One port serves one client at a time: use one port per readout point.
 
 ## First run
 
-1. Enter the MeOS IP and port → "Poveži MeOS (TCP)".
-2. "Skeniraj stanicu" — scans for 20 s. If the station does not advertise, refresh it with
+1. Enter the MeOS IP and port → "Connect MeOS (TCP)".
+2. "Scan for station" — scans for 20 s. If the station does not advertise, refresh it with
    a "Service/OFF" card (newer station type, purple sticker).
-3. When it shows `stanica: spremno`, insert an SI-Card.
+3. When the status shows `station: ready`, insert an SI-Card.
 4. The log shows the card and the result of the transfer.
 
 ## Testing without MeOS
@@ -60,7 +60,7 @@ On a laptop on the same network:
 python3 tools/fake_meos.py 10000
 ```
 
-In the app: laptop IP, port 10000, "Poveži MeOS", then "Test kartica". The server prints
+In the app: laptop IP, port 10000, "Connect MeOS", then "Test card". The server prints
 the card and every punch with its time. If that matches, the wire format is correct.
 
 ## Build
@@ -87,7 +87,7 @@ export SI_BRIDGE_KEYSTORE_PASSWORD='…'
 export SI_BRIDGE_KEY_ALIAS=sibridge
 export SI_BRIDGE_KEY_PASSWORD='…'
 ./gradlew assembleRelease
-# -> app/build/outputs/apk/release/si-bridge-1.0.2.apk
+# -> app/build/outputs/apk/release/si-bridge-1.0.3.apk
 ```
 
 Without those variables `assembleRelease` still builds, but the APK stays unsigned and
@@ -109,7 +109,7 @@ python3 tools/make_icon.py
 ## When the app crashes
 
 An uncaught exception is appended to `files/crash.txt` and printed at the next start
-(`PREthodni crash` in the log). Without adb: `Android/data/org.sibridge.reader/files`.
+(`PREVIOUS crash` in the log). Without adb: `Android/data/org.sibridge.reader/files`.
 All UI updates go through the main thread (`log()` and `refreshStatus()` post themselves
 when they are not on it), and the TCP worker survives an exception in its listeners, so a
 failed send never becomes silent.
@@ -124,7 +124,7 @@ failed send never becomes silent.
 - Not implemented: station settings, downloading old sessions from the backup memory,
   printout mode.
 - The station disconnects itself after ~10 h of inactivity; the app retries every 2.5 s until
-  "Prekini" is pressed.
+  "Disconnect" is pressed.
 - The phone must stay in the foreground (the screen is kept awake while the app runs). For
   serious production use a foreground service is the next step.
 

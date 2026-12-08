@@ -62,16 +62,16 @@ public class MeosFrame {
 
     /** Human readable explanation why build() returned null. */
     public static String why(Card c) {
-        if (c == null) return "kartica nije pročitana";
-        if (c.cardNumber <= 0) return "broj kartice je 0";
+        if (c == null) return "card was not read";
+        if (c.cardNumber <= 0) return "card number is 0";
         int usable = 0;
         for (Card.Punch p : c.punches) {
             if (p.type == Card.TYPE_START || p.type == Card.TYPE_FINISH
                     || p.type == Card.TYPE_CHECK || p.type == Card.TYPE_CONTROL) usable++;
         }
-        if (usable < 2) return "samo " + usable + " upotrebljiv punč (MeOS traži najmanje 2)";
-        if (usable > 192) return usable + " punčeva (MeOS prima najviše 192)";
-        return "nepoznat razlog";
+        if (usable < 2) return "usable punches: " + usable + " (MeOS requires at least 2)";
+        if (usable > 192) return "usable punches: " + usable + " (MeOS accepts at most 192)";
+        return "unknown reason";
     }
 
     public static void put16(byte[] b, int o, int v) {

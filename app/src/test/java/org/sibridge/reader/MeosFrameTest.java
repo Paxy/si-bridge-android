@@ -77,7 +77,7 @@ public class MeosFrameTest {
     public void rejectsSinglePunchCard() {
         Card c = card(7, new int[][]{{Card.TYPE_FINISH, 2, 36000_000}});
         assertNull(MeosFrame.build(c));
-        assertEquals("samo 1 upotrebljiv punč (MeOS traži najmanje 2)", MeosFrame.why(c));
+        assertEquals("usable punches: 1 (MeOS requires at least 2)", MeosFrame.why(c));
     }
 
     @Test

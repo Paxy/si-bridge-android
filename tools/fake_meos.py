@@ -2,8 +2,8 @@
 """Fake MeOS online-punch server: proves the Android bridge sends what MeOS expects.
 
 Usage:  python3 tools/fake_meos.py [port]
-Then in the app: MeOS IP = IP of this machine, port = same port, tap "Poveži MeOS"
-and "Test kartica" (or read a real SI-Card on the Reader BT).
+Then in the app: MeOS IP = IP of this machine, port = same port, tap "Connect MeOS"
+and "Test card" (or read a real SI-Card on the Reader BT).
 
 Parsing follows MeOS code/SportIdent.cpp MonitorTCPSI():
   15 byte little-endian header: Type(1), CodeNo(2), SICardNo(4), CodeDay(4), CodeTime(4)
@@ -25,13 +25,13 @@ def fmt_time(t100):
 
 
 def handle(client, addr):
-    print(f"--- klijent {addr[0]}:{addr[1]}", flush=True)
+    print(f"--- client {addr[0]}:{addr[1]}", flush=True)
     buf = b""
     while True:
         while len(buf) < 15:
             chunk = client.recv(65536)
             if not chunk:
-                print("--- klijent zatvorio vezu", flush=True)
+                print("--- client closed the connection", flush=True)
                 return
             buf += chunk
         typ, code_no, card_no, day, code_time = struct.unpack("<BHIII", buf[:15])
@@ -41,17 +41,17 @@ def handle(client, addr):
             while len(buf) < need:
                 chunk = client.recv(65536)
                 if not chunk:
-                    print("!!! veza pukla usred bloka punčeva", flush=True)
+                    print("!!! connection dropped in the middle of the punch block", flush=True)
                     return
                 buf += chunk
             block, buf = buf[:need], buf[need:]
             punches = [struct.unpack("<II", block[i * 8:(i + 1) * 8]) for i in range(code_no)]
-            print(f"kartica #{card_no}  punčeva={code_no}  (CodeDay={day} ignoriše se)", flush=True)
+            print(f"card #{card_no}  punches={code_no}  (CodeDay={day} ignored)", flush=True)
             for code, t in punches:
-                kind = {MSG_START: "START", MSG_FINISH: "FINISH", MSG_CHECK: "CHECK"}.get(code, "kontrola")
+                kind = {MSG_START: "START", MSG_FINISH: "FINISH", MSG_CHECK: "CHECK"}.get(code, "control")
                 print(f"   {kind:8s} code={code:<5d} {fmt_time(t)}", flush=True)
         else:
-            print(f"pojedinačan punč: type={typ} code={code_no} kartica={card_no} "
+            print(f"single punch: type={typ} code={code_no} card={card_no} "
                   f"time={code_time}", flush=True)
 
 
@@ -61,7 +61,7 @@ def main():
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("0.0.0.0", port))
     srv.listen(5)
-    print(f"fake MeOS sluša na 0.0.0.0:{port} (Ctrl+C za kraj)", flush=True)
+    print(f"fake MeOS listening on 0.0.0.0:{port} (Ctrl+C to stop)", flush=True)
     try:
         while True:
             client, addr = srv.accept()
@@ -70,7 +70,7 @@ def main():
             finally:
                 client.close()
     except KeyboardInterrupt:
-        print("\nkraj")
+        print("\ndone")
     finally:
         srv.close()
 

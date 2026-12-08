@@ -30,7 +30,7 @@ import java.util.Set;
 public class MainActivity extends Activity implements BleClient.Listener, MeosSender.Listener {
 
     private static final int REQ_PERMS = 1001;
-    private static final String VERSION = "1.0.2";
+    private static final String VERSION = "1.0.3";
 
     private EditText hostField;
     private EditText portField;
@@ -44,8 +44,8 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Set<String> seenKeys = new HashSet<>();
     private final StringBuilder logBuf = new StringBuilder();
-    private String bleState = "isključeno";
-    private String meosState = "nije provereno";
+    private String bleState = "disconnected";
+    private String meosState = "not checked";
     private int sentCount = 0;
 
     @Override
@@ -63,7 +63,7 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
 
         List<Card> restored = store.load();
         if (!restored.isEmpty()) {
-            log("Učitano " + restored.size() + " neposlatih kartica iz prethodnog rada");
+            log("Loaded " + restored.size() + " unsent cards from the previous run");
             sender.enqueueAll(restored);
         }
 
@@ -72,8 +72,8 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         String savedHost = prefs.getString("host", "");
         if (!savedHost.isEmpty()) hostField.setText(savedHost);
         portField.setText(String.valueOf(prefs.getInt("port", 10000)));
-        log("MeOS strana: SI prozor → u listi portova izaberi TCP → Starta → upiši port → Starta."
-                + " Bez toga MeOS ne sluša i nema gde da stigne kartica.");
+        log("MeOS side: SI window → pick TCP in the port list → Starta → type the port → Starta."
+                + " Without that MeOS is not listening and a card has nowhere to go.");
         requestNeededPermissions();
         refreshStatus();
     }
@@ -113,18 +113,18 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         root.addView(row1);
 
         Button connectMeos = new Button(this);
-        connectMeos.setText("Poveži MeOS (TCP)");
-        connectMeos.setOnClickListener(v -> guard("povezivanje na MeOS", () -> {
+        connectMeos.setText("Connect MeOS (TCP)");
+        connectMeos.setOnClickListener(v -> guard("connecting to MeOS", () -> {
             String host = hostField.getText().toString().trim();
             int port;
             try {
                 port = Integer.parseInt(portField.getText().toString().trim());
             } catch (Exception e) {
-                log("Port nije broj");
+                log("Port is not a number");
                 return;
             }
             if (host.isEmpty()) {
-                log("MeOS IP je prazan");
+                log("MeOS IP is empty");
                 return;
             }
             getSharedPreferences("sibridge", MODE_PRIVATE).edit()
@@ -138,20 +138,20 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         rowMeos.setOrientation(LinearLayout.HORIZONTAL);
         rowMeos.addView(connectMeos, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f));
         Button find = new Button(this);
-        find.setText("Nađi MeOS");
-        find.setOnClickListener(v -> guard("traženje MeOS-a", this::findMeos));
+        find.setText("Find MeOS");
+        find.setOnClickListener(v -> guard("MeOS discovery", this::findMeos));
         rowMeos.addView(find, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(rowMeos);
 
         Button scan = new Button(this);
-        scan.setText("Skeniraj stanicu (Reader BT)");
-        scan.setOnClickListener(v -> guard("skeniranje", () -> {
+        scan.setText("Scan for station (Reader BT)");
+        scan.setOnClickListener(v -> guard("scanning", () -> {
             if (!hasPermissions()) {
                 requestNeededPermissions();
                 return;
             }
             if (!ble.isReady()) {
-                log("Uključi Bluetooth na telefonu");
+                log("Turn Bluetooth on, on the phone");
                 return;
             }
             ble.startScan();
@@ -162,17 +162,17 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         Button stop = new Button(this);
-        stop.setText("Prekini");
-        stop.setOnClickListener(v -> guard("prekid BLE", () -> {
+        stop.setText("Disconnect");
+        stop.setOnClickListener(v -> guard("BLE disconnect", () -> {
             ble.disconnect();
-            log("BLE prekinut");
+            log("BLE disconnected");
         }));
         row2.addView(stop, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button resend = new Button(this);
-        resend.setText("Pošalji ponovo");
-        resend.setOnClickListener(v -> guard("ponovno slanje", () -> {
+        resend.setText("Resend");
+        resend.setOnClickListener(v -> guard("resend", () -> {
             sender.kick();
-            log("Tražim ponovno slanje, u redu: " + sender.pendingCount());
+            log("Requesting a resend, queued: " + sender.pendingCount());
         }));
         row2.addView(resend, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(row2);
@@ -180,8 +180,8 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         LinearLayout rowDiag = new LinearLayout(this);
         rowDiag.setOrientation(LinearLayout.HORIZONTAL);
         Button readout = new Button(this);
-        readout.setText("Očitaj");
-        readout.setOnClickListener(v -> guard("očitavanje", () -> ble.requestReadout()));
+        readout.setText("Read card");
+        readout.setOnClickListener(v -> guard("readout", () -> ble.requestReadout()));
         rowDiag.addView(readout, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button autoOn = new Button(this);
         autoOn.setText("Autosend ON");
@@ -196,8 +196,8 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         LinearLayout row3 = new LinearLayout(this);
         row3.setOrientation(LinearLayout.HORIZONTAL);
         Button test = new Button(this);
-        test.setText("Test kartica");
-        test.setOnClickListener(v -> guard("test kartica", () -> {
+        test.setText("Test card");
+        test.setOnClickListener(v -> guard("test card", () -> {
             Card c = testCard();
             log("TEST " + c.describe());
             sender.enqueue(c);
@@ -205,14 +205,14 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         }));
         row3.addView(test, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button clear = new Button(this);
-        clear.setText("Očisti log");
-        clear.setOnClickListener(v -> guard("čišćenje loga", () -> {
+        clear.setText("Clear log");
+        clear.setOnClickListener(v -> guard("clearing the log", () -> {
             logBuf.setLength(0);
             logView.setText("");
         }));
         Button share = new Button(this);
-        share.setText("Pošalji log");
-        share.setOnClickListener(v -> guard("deljenje loga", this::shareCrashLog));
+        share.setText("Share log");
+        share.setOnClickListener(v -> guard("sharing the log", this::shareCrashLog));
         row3.addView(share, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row3.addView(clear, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(row3);
@@ -238,7 +238,7 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
      */
     private void findMeos() {
         int port = portOf();
-        log("tražim MeOS na portu " + port + " u mojoj mreži...");
+        log("looking for MeOS on port " + port + " on my own network...");
         new Thread(() -> {
             java.util.List<String> mine = new java.util.ArrayList<>();
             try {
@@ -255,15 +255,15 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
                     }
                 }
             } catch (Exception e) {
-                ui.post(() -> log("ne mogu da pročitam mrežne interfejse: " + e));
+                ui.post(() -> log("cannot read the network interfaces: " + e));
                 return;
             }
             if (mine.isEmpty()) {
-                ui.post(() -> log("nema IPv4 adrese — jesi li na WiFi?"));
+                ui.post(() -> log("no IPv4 address — are you on WiFi?"));
                 return;
             }
             final String prefix = mine.get(0);
-            ui.post(() -> log("moja mreža: " + prefix + "0/24"));
+            ui.post(() -> log("my network: " + prefix + "0/24"));
             java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(64);
             java.util.List<java.util.concurrent.Future<String>> fs = new java.util.ArrayList<>();
             for (int i = 1; i < 255; i++) {
@@ -290,11 +290,11 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
             ex.shutdownNow();
             ui.post(() -> {
                 if (found[0] == null) {
-                    log("nijedan host u " + prefix + "0/24 ne sluša na " + port
-                            + " — proveri da je MeOS TCP startovan i da si na istoj mreži");
+                    log("no host in " + prefix + "0/24 is listening on " + port
+                            + " — check that MeOS TCP is started and that you are on the same network");
                 } else {
                     hostField.setText(found[0]);
-                    log("našao MeOS na " + found[0] + ":" + port + " — upisano u polje");
+                    log("found MeOS at " + found[0] + ":" + port + " — written into the field");
                     sender.configure(found[0], port);
                     sender.probe();
                     refreshStatus();
@@ -308,7 +308,7 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         try {
             action.run();
         } catch (Throwable t) {
-            log("GREŠKA (" + what + "): " + t);
+            log("ERROR (" + what + "): " + t);
             t.printStackTrace();
         }
     }
@@ -318,7 +318,7 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         StringBuilder sb = new StringBuilder();
         sb.append("SI Bridge ").append(VERSION).append(" log\n");
         sb.append("MeOS: ").append(meosState).append("\n");
-        sb.append("stanica: ").append(bleState).append("\n\n");
+        sb.append("station: ").append(bleState).append("\n\n");
         try {
             java.io.File f = new java.io.File(getFilesDir(), "crash.txt");
             if (f.exists()) {
@@ -334,7 +334,7 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         i.setType("text/plain");
         i.putExtra(android.content.Intent.EXTRA_SUBJECT, "SI Bridge " + VERSION + " log");
         i.putExtra(android.content.Intent.EXTRA_TEXT, sb.toString());
-        startActivity(android.content.Intent.createChooser(i, "Pošalji log"));
+        startActivity(android.content.Intent.createChooser(i, "Share log"));
     }
 
     private int dp(int v) {
@@ -368,7 +368,7 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
         if (requestCode != REQ_PERMS) return;
         boolean ok = grantResults.length > 0;
         for (int g : grantResults) if (g != PackageManager.PERMISSION_GRANTED) ok = false;
-        log(ok ? "Dozvole date" : "Dozvole nisu date — skeniranje neće raditi");
+        log(ok ? "Permissions granted" : "Permissions not granted — scanning will not work");
     }
 
     // -------------------------------------------------------- BleClient.Listener
@@ -393,7 +393,7 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
     public void onCard(Card card) {
         String key = card.key();
         if (seenKeys.contains(key)) {
-            log("duplikat kartice " + card.cardNumber + " — preskačem");
+            log("duplicate card " + card.cardNumber + " — skipping");
             ble.sendFeedback(true);
             return;
         }
@@ -401,13 +401,13 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
 
         String host = hostField.getText().toString().trim();
         if (host.isEmpty()) {
-            log("MeOS IP nije upisan — kartica ostaje u redu, ne pokušavam slanje");
+            log("MeOS IP is not set — the card stays in the queue, not trying to send");
         } else {
             sender.configure(host, portOf());
         }
         boolean queued = sender.enqueue(card);
         ble.sendFeedback(queued);
-        log("kartica #" + card.cardNumber + " -> red (" + sender.pendingCount() + ")");
+        log("card #" + card.cardNumber + " -> queue (" + sender.pendingCount() + ")");
         refreshStatus();
     }
 
@@ -416,22 +416,22 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
     @Override
     public void onSent(Card card) {
         sentCount++;
-        meosState = "poslato, bez ACK-a";
-        log("MeOS  POSLATO #" + card.cardNumber + " (" + card.punches.size()
-                + " punčeva). MeOS ne potvrđuje prijem — ako se ne vidi u MeOS-u, problem je na MeOS strani.");
+        meosState = "sent, no ACK";
+        log("MeOS  SENT #" + card.cardNumber + " (" + card.punches.size()
+                + " punches). MeOS does not acknowledge receipt — if it does not show up in MeOS, the problem is on the MeOS side.");
         refreshStatus();
     }
 
     @Override
     public void onSendFailed(Card card, String reason) {
-        meosState = "NIJE poslato: " + reason;
-        log("MeOS  NIJE POSLATO #" + card.cardNumber + ": " + reason + " — kartica ostaje u redu");
+        meosState = "NOT sent: " + reason;
+        log("MeOS  NOT SENT #" + card.cardNumber + ": " + reason + " — the card stays in the queue");
         refreshStatus();
     }
 
     @Override
     public void onSkipped(Card card, String reason) {
-        log("MeOS  preskočena #" + card.cardNumber + ": " + reason);
+        log("MeOS  skipped #" + card.cardNumber + ": " + reason);
         refreshStatus();
     }
 
@@ -464,10 +464,10 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
             return;
         }
         if (statusView == null) return;
-        statusView.setText("SI Bridge " + VERSION + "\nstanica: " + bleState
+        statusView.setText("SI Bridge " + VERSION + "\nstation: " + bleState
                 + "\nMeOS: " + meosState + "   (" + hostField.getText().toString().trim()
                 + ":" + portOf() + ")"
-                + "\nu redu: " + sender.pendingCount() + "    poslato: " + sentCount);
+                + "\nqueued: " + sender.pendingCount() + "    sent: " + sentCount);
     }
 
     private void log(String line) {
@@ -533,7 +533,7 @@ public class MainActivity extends Activity implements BleClient.Listener, MeosSe
                 raf.seek(start);
                 byte[] buf = new byte[(int) (len - start)];
                 raf.readFully(buf);
-                log("PREthodni crash (files/crash.txt):\n" + new String(buf, "UTF-8"));
+                log("PREVIOUS crash (files/crash.txt):\n" + new String(buf, "UTF-8"));
             }
         } catch (Throwable ignored) { }
     }

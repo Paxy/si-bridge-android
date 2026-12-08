@@ -65,7 +65,7 @@ public class MeosSender {
     public boolean enqueue(Card c) {
         synchronized (lock) {
             if (queue.size() >= MAX_QUEUE) {
-                listener.onLog("TCP  red je pun (" + MAX_QUEUE + "), kartica odbačena");
+                listener.onLog("TCP  queue is full (" + MAX_QUEUE + "), card dropped");
                 return false;
             }
             queue.addLast(c);
@@ -94,18 +94,18 @@ public class MeosSender {
         try {
             probeOnWorker();
         } catch (Throwable e) {
-            listener.onConnection("provera porta nije uspela: " + e.getClass().getSimpleName());
+            listener.onConnection("port check failed: " + e.getClass().getSimpleName());
         }
     }
 
     private synchronized void probeOnWorker() {
         String h = (host == null) ? "" : host.trim();
         if (h.isEmpty()) {
-            listener.onConnection("nema IP-a za MeOS");
+            listener.onConnection("no MeOS IP");
             return;
         }
         if (socket != null && socket.isConnected() && !socket.isClosed()) {
-            listener.onConnection("povezan na " + h + ":" + port);
+            listener.onConnection("connected to " + h + ":" + port);
             return;
         }
         try {
@@ -113,13 +113,13 @@ public class MeosSender {
             Socket s = new Socket();
             s.connect(new InetSocketAddress(h, port), 3000);
             s.setTcpNoDelay(true);
-            listener.onConnection("povezan na " + h + ":" + port);
+            listener.onConnection("connected to " + h + ":" + port);
             s.close();          // do not hold MeOS's single client slot
             socket = null;
             out = null;
         } catch (IOException e) {
             closeSocket();
-            listener.onConnection("nema veze (" + e.getClass().getSimpleName()
+            listener.onConnection("no connection (" + e.getClass().getSimpleName()
                     + (e.getMessage() == null ? "" : ": " + e.getMessage()) + ")");
         }
     }
@@ -145,7 +145,7 @@ public class MeosSender {
             } catch (Throwable t) {
                 // Never let a listener (UI) exception kill the only TCP worker thread.
                 try {
-                    listener.onLog("TCP  greška u redu čekanja: " + t);
+                    listener.onLog("TCP  queue error: " + t);
                 } catch (Throwable ignored) { }
                 sleep(1000);
             }
@@ -175,7 +175,7 @@ public class MeosSender {
         for (int attempt = 1; attempt <= 3 && running; attempt++) {
             err = sendOnce(frame);
             if (err == null) break;
-            listener.onLog("TCP  pokušaj " + attempt + " nije prošao: " + err);
+            listener.onLog("TCP  attempt " + attempt + " failed: " + err);
             closeSocket();
             sleep(1500);
         }
@@ -186,7 +186,7 @@ public class MeosSender {
             listener.onQueueChanged(snapshot());
         } else {
             listener.onSendFailed(card, err);
-            listener.onConnection("nema veze sa MeOS-om, kartica ostaje u redu");
+            listener.onConnection("no connection to MeOS, the card stays in the queue");
             sleep(3000);
         }
     }
@@ -199,33 +199,34 @@ public class MeosSender {
      */
     private synchronized String sendOnce(byte[] frame) {
         String h = (host == null) ? "" : host.trim();
-        if (h.isEmpty()) return "MeOS IP nije podešen";
+        if (h.isEmpty()) return "MeOS IP is not configured";
         try {
             closeSocket();
             socket = new Socket();
             socket.connect(new InetSocketAddress(h, port), 3000);
             socket.setTcpNoDelay(true);
             out = socket.getOutputStream();
-            listener.onConnection("povezan na " + h + ":" + port);
+            listener.onConnection("connected to " + h + ":" + port);
 
             // Header and punches in one single write: MeOS reads the punch block with one recv().
             out.write(frame);
             out.flush();
             listener.onLog("TX " + frame.length + " B -> " + h + ":" + port + ": " + hex(frame));
 
-            // FIN, ne RST. Ako se socket zatvori sa neprocitanim RX baferom, kernel salje RST i
-            // MeOS (WINE) nikad ne vidi paket — tacno zato je test sa Hermesa prolazio (cekao
-            // recv 3 s pre close) a app nije. shutdownOutput() posalje FIN, pa MeOS zna da je
-            // poruka kompletna; kratki read() zatim pokupi eventualni odgovor i spreci RST.
+            // FIN, not RST. If the socket is closed while the RX buffer still holds data, the
+            // kernel sends RST and MeOS (WINE) never sees the frame — which is exactly why a test
+            // that waited 3 s before close() passed while this app failed. shutdownOutput() sends
+            // FIN, so MeOS knows the message is complete; a short read() then drains any reply and
+            // prevents the RST.
             try { socket.shutdownOutput(); } catch (Exception ignored) { }
             try {
                 socket.setSoTimeout(500);
                 int r = socket.getInputStream().read();
                 listener.onLog(r < 0
-                        ? "MeOS zatvorio vezu (obradjeno)"
-                        : "MeOS vratio " + r + " B");
+                        ? "MeOS closed the connection (processed)"
+                        : "MeOS returned " + r + " B");
             } catch (java.net.SocketTimeoutException te) {
-                listener.onLog("MeOS ne odgovara (ne ACK-uje) — nastavljam, kartica je poslata");
+                listener.onLog("MeOS does not answer (no ACK) — continuing, the card was sent");
             } catch (Exception ignored) { }
 
             closeSocket();

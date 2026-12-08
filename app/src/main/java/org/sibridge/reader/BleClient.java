@@ -97,7 +97,7 @@ public class BleClient {
         try {
             return adapter != null && adapter.isEnabled();
         } catch (SecurityException e) {
-            log("nema Bluetooth dozvole: " + e.getMessage());
+            log("no Bluetooth permission: " + e.getMessage());
             return false;
         }
     }
@@ -110,12 +110,12 @@ public class BleClient {
 
     public void startScan() {
         if (!isReady()) {
-            log("Bluetooth je isključen ili uređaj nema BLE");
+            log("Bluetooth is off or this device has no BLE");
             return;
         }
         scanner = adapter.getBluetoothLeScanner();
         if (scanner == null) {
-            log("BLE skener nije dostupan");
+            log("BLE scanner not available");
             return;
         }
         List<ScanFilter> filters = new ArrayList<>();
@@ -128,12 +128,12 @@ public class BleClient {
                 .build();
         wantConnection = true;
         scanTimeoutDone = false;
-        state("skeniram...");
-        log("Skeniram Reader BT 20 s (drži \"Service/OFF\" karticu na stanici ako ne reklamira)");
+        state("scanning...");
+        log("Scanning for Reader BT for 20 s (hold a \"Service/OFF\" card on the station if it does not advertise)");
         try {
             scanner.startScan(null, settings, scanCallback);
         } catch (Exception e) {
-            log("startScan greška: " + e);
+            log("startScan error: " + e);
             return;
         }
         handler.postDelayed(() -> {
@@ -141,8 +141,8 @@ public class BleClient {
                 scanTimeoutDone = true;
                 if (!isConnected()) {
                     stopScan();
-                    state("nema stanice");
-                    log("Skeniranje isteklo. Proveri da je stanica u readout režimu i osveži \"Service/OFF\" karticu.");
+                    state("no station");
+                    log("Scan timed out. Check that the station is in readout mode and refresh it with a \"Service/OFF\" card.");
                 }
             }
         }, 20000);
@@ -160,9 +160,9 @@ public class BleClient {
             BluetoothDevice d = result.getDevice();
             String name = null;
             try { name = d.getName(); } catch (Exception ignored) { }
-            String label = (name == null ? "(bez imena)" : name) + " " + d.getAddress()
+            String label = (name == null ? "(unnamed)" : name) + " " + d.getAddress()
                     + " rssi=" + result.getRssi();
-            log("nađeno: " + label);
+            log("found: " + label);
             if (isConnected()) return;
             if (name != null && name.toLowerCase(Locale.ROOT).startsWith("reader")) {
                 scanTimeoutDone = true;
@@ -191,13 +191,13 @@ public class BleClient {
             try { gatt.close(); } catch (Exception ignored) { }
             gatt = null;
         }
-        state("povezujem " + d.getAddress());
+        state("connecting " + d.getAddress());
         log("connectGatt " + d.getAddress());
         try {
             gatt = d.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
         } catch (SecurityException e) {
-            log("connectGatt odbijen (dozvola): " + e.getMessage());
-            state("nema dozvole");
+            log("connectGatt refused (permission): " + e.getMessage());
+            state("no permission");
         }
     }
 
@@ -211,7 +211,7 @@ public class BleClient {
         }
         charCardData = null;
         charCardState = null;
-        state("isključeno");
+        state("disconnected");
     }
 
     private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
@@ -221,7 +221,7 @@ public class BleClient {
             log("connection state=" + newState + " status=" + status);
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 protocol.reset();
-                state("povezano, otkrivam servise");
+                state("connected, discovering services");
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                     g.requestMtu(517);
                     handler.postDelayed(g::discoverServices, 700);
@@ -231,12 +231,12 @@ public class BleClient {
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 charCardData = null;
                 charCardState = null;
-                state("prekinuto");
+                state("disconnected");
                 try { g.close(); } catch (Exception ignored) { }
                 if (wantConnection) {
                     handler.postDelayed(() -> {
                         if (wantConnection && !isConnected() && target != null) {
-                            log("ponovno povezivanje...");
+                            log("reconnecting...");
                             gatt = target.connectGatt(ctx, false, BleClient.this.gattCallback, BluetoothDevice.TRANSPORT_LE);
                         }
                     }, 2500);
@@ -265,14 +265,14 @@ public class BleClient {
                 for (BluetoothGattCharacteristic c : s.getCharacteristics()) {
                     sb.append(c.getUuid().toString().substring(4, 8)).append(' ');
                 }
-                log("servis " + s.getUuid().toString().substring(4, 8) + ": " + sb);
+                log("service " + s.getUuid().toString().substring(4, 8) + ": " + sb);
             }
 
-            log("card state char: " + (charCardState == null ? "NEMA" : "ok")
-                    + ", card data char: " + (charCardData == null ? "NEMA" : "ok"));
+            log("card state char: " + (charCardState == null ? "MISSING" : "ok")
+                    + ", card data char: " + (charCardData == null ? "MISSING" : "ok"));
             if (charCardData == null) {
-                state("servis za readout NIJE nađen");
-                log("NEMA karakteristike bd510013 — stanica je možda u drugom režimu ili firmware je stariji");
+                state("readout service NOT found");
+                log("characteristic bd510013 is MISSING — the station may be in another mode or the firmware is older");
                 return;
             }
             enableNotify(g, charCardState);
@@ -281,7 +281,7 @@ public class BleClient {
             if (writeSettings != null) {
                 write(g, writeSettings, ReaderProtocol.frame(MSG_READ_DEVINFO, new byte[0]));
             }
-            state("spremno");
+            state("ready");
         }
 
         @Override
@@ -331,7 +331,7 @@ public class BleClient {
         try {
             g.setCharacteristicNotification(ch, true);
         } catch (SecurityException e) {
-            log("notify bez dozvole: " + e.getMessage());
+            log("notify without permission: " + e.getMessage());
             return;
         }
         BluetoothGattDescriptor d = ch.getDescriptor(CCCD);
@@ -350,7 +350,7 @@ public class BleClient {
             long cardNo = ReaderProtocol.le32(payload, 0);
             int st = payload[4] & 0xFF;
             int code = ReaderProtocol.le16(payload, 5);
-            log("card state: kartica=" + cardNo + (st == 1 ? " IN" : " OUT") + " code=" + code);
+            log("card state: card=" + cardNo + (st == 1 ? " IN" : " OUT") + " code=" + code);
             if (st == 1 && charCardData != null) {
                 // minimal readout request
                 write(gatt, charCardData, ReaderProtocol.frame(MSG_CARD_MINIMAL, new byte[0]));
@@ -358,10 +358,10 @@ public class BleClient {
         } else if (id == MSG_CARD_MINIMAL || id == MSG_CARD_COMPLETE) {
             Card c = Card.decode(payload);
             if (c == null) {
-                log("kartica: ne mogu da dekodiram " + payload.length + " B: " + hex(payload));
+                log("card: cannot decode " + payload.length + " B: " + hex(payload));
                 return;
             }
-            log("kartica " + c.describe());
+            log("card " + c.describe());
             listener.onCard(c);
         } else if (id == MSG_READ_DEVINFO) {
             String s = "device info: " + hex(payload);
@@ -375,17 +375,17 @@ public class BleClient {
     /** Ask the station for a minimal readout of the inserted card. */
     public void requestReadout() {
         if (gatt == null || charCardData == null) {
-            log("readout zahtev nije moguć: stanica nije povezana");
+            log("readout request not possible: the station is not connected");
             return;
         }
-        log("šaljem readout zahtev 0x1102");
+        log("sending readout request 0x1102");
         write(gatt, charCardData, ReaderProtocol.frame(MSG_CARD_MINIMAL, new byte[0]));
     }
 
     /** Autosend is per connection: the station then reads out cards by itself. */
     public void setAutosend(boolean on) {
         if (gatt == null || charWriteSettings == null) {
-            log("autosend nije moguć: nema write-settings karakteristike");
+            log("autosend not possible: no write-settings characteristic");
             return;
         }
         log("autosend -> " + on);
@@ -394,7 +394,7 @@ public class BleClient {
 
     public void setVerboseRaw(boolean on) {
         verboseRaw = on;
-        log("sirovi notify log: " + (on ? "uključen" : "isključen"));
+        log("raw notify log: " + (on ? "on" : "off"));
     }
 
     /** Buzz the station: 1 = two short beeps (ok), 2 = four short beeps (error). */
@@ -443,7 +443,7 @@ public class BleClient {
             }
         } catch (SecurityException e) {
             opBusy = false;
-            log("GATT op bez dozvole: " + e.getMessage());
+            log("GATT op without permission: " + e.getMessage());
             return;
         }
         if (!ok) {
@@ -451,7 +451,7 @@ public class BleClient {
             String target = (op.desc != null)
                     ? op.desc.getCharacteristic().getUuid().toString().substring(4, 8) + "/desc"
                     : op.ch.getUuid().toString().substring(4, 8);
-            log("GATT op odbijen: " + target + " " + op.data.length + " B");
+            log("GATT op refused: " + target + " " + op.data.length + " B");
             // try the next one so the queue cannot wedge
             pumpOps();
         }
