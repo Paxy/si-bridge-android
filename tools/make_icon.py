@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Generates the SI Bridge launcher icon: a SPORTident-style glass prism (beam in,
-spectrum out) with a Bluetooth rune below it.
+"""Generates the SI Bridge launcher icon: an orienteering control kite (flag) with a
+Bluetooth rune below it.
 
 Everything is drawn as flat, bold shapes so the mark still reads at 48 px.
 
@@ -22,8 +22,8 @@ DOCS = os.path.join(HERE, "..", "docs")
 
 BG_TOP = (15, 26, 44)
 BG_BOTTOM = (26, 45, 72)
-GLASS = (240, 248, 255)
-SPECTRUM = [(229, 57, 53), (251, 140, 0), (253, 216, 53), (67, 160, 71), (30, 136, 229)]
+KITE_WHITE = (250, 250, 250)
+KITE_ORANGE = (232, 84, 32)   # IOF control-flag orange
 BT = (86, 170, 255)
 
 
@@ -36,26 +36,26 @@ def _draw_art(px):
     def p(x, y):
         return (x * u, y * u)
 
-    apex, left, right = p(512, 40), p(232, 486), p(792, 486)
-    glass = (190, 220, 255, 40)
+    # Orienteering control kite (flag) on its pole: square split by both diagonals —
+    # top/bottom white, left/right orange — the flag every orienteer reads as a control.
+    kl, kt, kr, kb = 268, 30, 748, 510
+    cx0, cy0 = (kl + kr) / 2.0, (kt + kb) / 2.0
 
-    # white beam entering the left face
-    bx = 232 + (512 - 232) * ((486 - 340) / (486 - 40))
-    d.line([p(10, 340), p(bx - 26, 340)], fill=GLASS + (255,), width=int(34 * u))
+    # pole first, its right edge touching the flag's left edge
+    d.line([p(kl - 16, -10), p(kl - 16, 630)], fill=KITE_WHITE + (255,), width=int(32 * u))
 
-    # prism body: filled glass + heavy outline
-    d.polygon([apex, left, right], fill=glass)
-    d.line([apex, left, right, apex], fill=GLASS + (255,), width=int(42 * u), joint="curve")
+    d.polygon([p(kl, kt), p(kr, kt), p(cx0, cy0)], fill=KITE_WHITE + (255,))
+    d.polygon([p(kl, kb), p(kr, kb), p(cx0, cy0)], fill=KITE_WHITE + (255,))
+    d.polygon([p(kl, kt), p(kl, kb), p(cx0, cy0)], fill=KITE_ORANGE + (255,))
+    d.polygon([p(kr, kt), p(kr, kb), p(cx0, cy0)], fill=KITE_ORANGE + (255,))
+    # thin outline keeps the flag crisp against the dark background at small sizes
+    d.line([p(kl, kt), p(kr, kt), p(kr, kb), p(kl, kb), p(kl, kt)],
+           fill=KITE_WHITE + (255,), width=int(16 * u), joint="curve")
 
-    # spectrum leaving the right face
-    ox, oy = 700, 392
-    for i, col in enumerate(SPECTRUM):
-        d.line([p(ox, oy), p(1010, 330 + i * 66)], fill=col + (255,), width=int(26 * u))
-
-    # Bluetooth rune under the prism
-    cx, top, bot, w = 512, 570, 1006, 108
+    # Bluetooth rune under the flag
+    cx, top, bot, w = cx0, 636, 1014, 112
     mid = top + (bot - top) * 0.5
-    sw = int(46 * u)
+    sw = int(62 * u)
     d.line([p(cx, top), p(cx, bot)], fill=BT + (255,), width=sw)
     d.line([p(cx, top), p(cx + w, top + (bot - top) * 0.25), p(cx - w, mid)],
            fill=BT + (255,), width=sw, joint="curve")

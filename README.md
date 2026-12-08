@@ -16,7 +16,7 @@ Reader BT  --BLE-->  phone (this app)  --TCP-->  MeOS : port (default 10000)
 ## Download
 
 The installable, release-signed APK is attached to the latest
-[release](../../releases/latest) — `si-bridge-1.0.0.apk`. Min Android 7.0 (API 24),
+[release](../../releases/latest) — `si-bridge-1.0.1.apk`. Min Android 7.0 (API 24),
 works on Android 14 (targetSdk 34). No Google Play services, no runtime dependencies.
 
 ## What it does
@@ -87,7 +87,7 @@ export SI_BRIDGE_KEYSTORE_PASSWORD='…'
 export SI_BRIDGE_KEY_ALIAS=sibridge
 export SI_BRIDGE_KEY_PASSWORD='…'
 ./gradlew assembleRelease
-# -> app/build/outputs/apk/release/si-bridge-1.0.0.apk
+# -> app/build/outputs/apk/release/si-bridge-1.0.1.apk
 ```
 
 Without those variables `assembleRelease` still builds, but the APK stays unsigned and
@@ -97,7 +97,8 @@ installed next to the release build.
 ## Icon
 
 `tools/make_icon.py` generates the launcher icon, the adaptive foreground, the in-app
-header logo and `docs/icon-512.png` from code (prism with beam/spectrum + Bluetooth rune).
+header logo and `docs/icon-512.png` from code (orienteering control flag on a pole +
+Bluetooth rune).
 Regenerate after tweaking it:
 
 ```bash
