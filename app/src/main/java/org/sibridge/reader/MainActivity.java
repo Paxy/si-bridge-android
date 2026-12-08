@@ -30,7 +30,7 @@ import java.util.Set;
 public class MainActivity extends Activity implements BleClient.Listener, MeosSender.Listener {
 
     private static final int REQ_PERMS = 1001;
-    private static final String VERSION = "1.0.1";
+    private static final String VERSION = "1.0.2";
 
     private EditText hostField;
     private EditText portField;

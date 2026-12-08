@@ -24,6 +24,7 @@ BG_TOP = (15, 26, 44)
 BG_BOTTOM = (26, 45, 72)
 KITE_WHITE = (250, 250, 250)
 KITE_ORANGE = (232, 84, 32)   # IOF control-flag orange
+PURPLE = (194, 55, 155)       # IOF course overprint purple (o-map control circle)
 BT = (86, 170, 255)
 
 
@@ -36,26 +37,25 @@ def _draw_art(px):
     def p(x, y):
         return (x * u, y * u)
 
-    # Orienteering control kite (flag) on its pole: square split by both diagonals —
-    # top/bottom white, left/right orange — the flag every orienteer reads as a control.
-    kl, kt, kr, kb = 268, 30, 748, 510
-    cx0, cy0 = (kl + kr) / 2.0, (kt + kb) / 2.0
+    # Orienteering control point: the purple course circle from an o-map (ISOM 703)
+    # with the control kite inside it. The kite follows the IOF spec — a square split
+    # by one diagonal into a white upper and an orange lower half.
+    rad, cyc = 302, 268
+    d.ellipse([p(512 - rad, cyc - rad), p(512 + rad, cyc + rad)],
+              outline=PURPLE + (255,), width=int(64 * u))
 
-    # pole first, its right edge touching the flag's left edge
-    d.line([p(kl - 16, -10), p(kl - 16, 630)], fill=KITE_WHITE + (255,), width=int(32 * u))
-
-    d.polygon([p(kl, kt), p(kr, kt), p(cx0, cy0)], fill=KITE_WHITE + (255,))
-    d.polygon([p(kl, kb), p(kr, kb), p(cx0, cy0)], fill=KITE_WHITE + (255,))
-    d.polygon([p(kl, kt), p(kl, kb), p(cx0, cy0)], fill=KITE_ORANGE + (255,))
-    d.polygon([p(kr, kt), p(kr, kb), p(cx0, cy0)], fill=KITE_ORANGE + (255,))
-    # thin outline keeps the flag crisp against the dark background at small sizes
+    ksz = 336
+    kl, kt = 512 - ksz / 2.0, cyc - ksz / 2.0
+    kr, kb = kl + ksz, kt + ksz
+    d.polygon([p(kl, kt), p(kr, kt), p(kl, kb)], fill=KITE_WHITE + (255,))
+    d.polygon([p(kr, kt), p(kr, kb), p(kl, kb)], fill=KITE_ORANGE + (255,))
     d.line([p(kl, kt), p(kr, kt), p(kr, kb), p(kl, kb), p(kl, kt)],
-           fill=KITE_WHITE + (255,), width=int(16 * u), joint="curve")
+           fill=KITE_WHITE + (255,), width=int(18 * u), joint="curve")
 
-    # Bluetooth rune under the flag
-    cx, top, bot, w = cx0, 636, 1014, 112
+    # Bluetooth rune under the control point
+    cx, top, bot, w = 512, 668, 1010, 104
     mid = top + (bot - top) * 0.5
-    sw = int(62 * u)
+    sw = int(56 * u)
     d.line([p(cx, top), p(cx, bot)], fill=BT + (255,), width=sw)
     d.line([p(cx, top), p(cx + w, top + (bot - top) * 0.25), p(cx - w, mid)],
            fill=BT + (255,), width=sw, joint="curve")

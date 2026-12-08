@@ -16,7 +16,7 @@ Reader BT  --BLE-->  phone (this app)  --TCP-->  MeOS : port (default 10000)
 ## Download
 
 The installable, release-signed APK is attached to the latest
-[release](../../releases/latest) — `si-bridge-1.0.1.apk`. Min Android 7.0 (API 24),
+[release](../../releases/latest) — `si-bridge-1.0.2.apk`. Min Android 7.0 (API 24),
 works on Android 14 (targetSdk 34). No Google Play services, no runtime dependencies.
 
 ## What it does
@@ -87,7 +87,7 @@ export SI_BRIDGE_KEYSTORE_PASSWORD='…'
 export SI_BRIDGE_KEY_ALIAS=sibridge
 export SI_BRIDGE_KEY_PASSWORD='…'
 ./gradlew assembleRelease
-# -> app/build/outputs/apk/release/si-bridge-1.0.1.apk
+# -> app/build/outputs/apk/release/si-bridge-1.0.2.apk
 ```
 
 Without those variables `assembleRelease` still builds, but the APK stays unsigned and
