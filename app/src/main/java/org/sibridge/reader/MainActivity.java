@@ -1,0 +1,547 @@
+package org.sibridge.reader;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Readout bridge: SPORTident Reader BT (BLE) -> MeOS online punch port (TCP).
+ * Deliberately built without AndroidX so it compiles on a small machine and needs no runtime deps.
+ */
+public class MainActivity extends Activity implements BleClient.Listener, MeosSender.Listener {
+
+    private static final int REQ_PERMS = 1001;
+    private static final String VERSION = "1.0.0";
+
+    private EditText hostField;
+    private EditText portField;
+    private TextView statusView;
+    private TextView logView;
+
+    private BleClient ble;
+    private MeosSender sender;
+    private PendingStore store;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Set<String> seenKeys = new HashSet<>();
+    private final StringBuilder logBuf = new StringBuilder();
+    private String bleState = "isključeno";
+    private String meosState = "nije provereno";
+    private int sentCount = 0;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        installCrashHandler();
+
+        store = new PendingStore(this);
+        ble = new BleClient(this, this);
+        sender = new MeosSender(this);
+        sender.start();
+
+        setContentView(buildUi());
+
+        List<Card> restored = store.load();
+        if (!restored.isEmpty()) {
+            log("Učitano " + restored.size() + " neposlatih kartica iz prethodnog rada");
+            sender.enqueueAll(restored);
+        }
+
+        showPreviousCrash();
+        android.content.SharedPreferences prefs = getSharedPreferences("sibridge", MODE_PRIVATE);
+        String savedHost = prefs.getString("host", "");
+        if (!savedHost.isEmpty()) hostField.setText(savedHost);
+        portField.setText(String.valueOf(prefs.getInt("port", 10000)));
+        log("MeOS strana: SI prozor → u listi portova izaberi TCP → Starta → upiši port → Starta."
+                + " Bez toga MeOS ne sluša i nema gde da stigne kartica.");
+        requestNeededPermissions();
+        refreshStatus();
+    }
+
+    private LinearLayout buildUi() {
+        int pad = dp(8);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, pad, pad, pad);
+
+        // Brand header: prism + Bluetooth mark, same artwork as the launcher icon.
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_logo);
+        logo.setContentDescription("SI Bridge");
+        header.addView(logo, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        TextView title = new TextView(this);
+        title.setText("SI Bridge");
+        title.setTextSize(21);
+        title.setPadding(dp(10), 0, 0, 0);
+        header.addView(title);
+        root.addView(header);
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        hostField = new EditText(this);
+        hostField.setHint("MeOS IP");
+        hostField.setInputType(InputType.TYPE_CLASS_TEXT);
+        row1.addView(hostField, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f));
+        portField = new EditText(this);
+        portField.setHint("port");
+        portField.setText("10000");
+        portField.setInputType(InputType.TYPE_CLASS_NUMBER);
+        row1.addView(portField, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(row1);
+
+        Button connectMeos = new Button(this);
+        connectMeos.setText("Poveži MeOS (TCP)");
+        connectMeos.setOnClickListener(v -> guard("povezivanje na MeOS", () -> {
+            String host = hostField.getText().toString().trim();
+            int port;
+            try {
+                port = Integer.parseInt(portField.getText().toString().trim());
+            } catch (Exception e) {
+                log("Port nije broj");
+                return;
+            }
+            if (host.isEmpty()) {
+                log("MeOS IP je prazan");
+                return;
+            }
+            getSharedPreferences("sibridge", MODE_PRIVATE).edit()
+                    .putString("host", host).putInt("port", port).apply();
+            sender.configure(host, port);
+            sender.probe();
+            log("MeOS: " + host + ":" + port);
+            refreshStatus();
+        }));
+        LinearLayout rowMeos = new LinearLayout(this);
+        rowMeos.setOrientation(LinearLayout.HORIZONTAL);
+        rowMeos.addView(connectMeos, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f));
+        Button find = new Button(this);
+        find.setText("Nađi MeOS");
+        find.setOnClickListener(v -> guard("traženje MeOS-a", this::findMeos));
+        rowMeos.addView(find, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(rowMeos);
+
+        Button scan = new Button(this);
+        scan.setText("Skeniraj stanicu (Reader BT)");
+        scan.setOnClickListener(v -> guard("skeniranje", () -> {
+            if (!hasPermissions()) {
+                requestNeededPermissions();
+                return;
+            }
+            if (!ble.isReady()) {
+                log("Uključi Bluetooth na telefonu");
+                return;
+            }
+            ble.startScan();
+        }));
+        root.addView(scan, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        Button stop = new Button(this);
+        stop.setText("Prekini");
+        stop.setOnClickListener(v -> guard("prekid BLE", () -> {
+            ble.disconnect();
+            log("BLE prekinut");
+        }));
+        row2.addView(stop, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button resend = new Button(this);
+        resend.setText("Pošalji ponovo");
+        resend.setOnClickListener(v -> guard("ponovno slanje", () -> {
+            sender.kick();
+            log("Tražim ponovno slanje, u redu: " + sender.pendingCount());
+        }));
+        row2.addView(resend, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(row2);
+
+        LinearLayout rowDiag = new LinearLayout(this);
+        rowDiag.setOrientation(LinearLayout.HORIZONTAL);
+        Button readout = new Button(this);
+        readout.setText("Očitaj");
+        readout.setOnClickListener(v -> guard("očitavanje", () -> ble.requestReadout()));
+        rowDiag.addView(readout, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button autoOn = new Button(this);
+        autoOn.setText("Autosend ON");
+        autoOn.setOnClickListener(v -> guard("autosend ON", () -> ble.setAutosend(true)));
+        rowDiag.addView(autoOn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button autoOff = new Button(this);
+        autoOff.setText("OFF");
+        autoOff.setOnClickListener(v -> guard("autosend OFF", () -> ble.setAutosend(false)));
+        rowDiag.addView(autoOff, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(rowDiag);
+
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+        Button test = new Button(this);
+        test.setText("Test kartica");
+        test.setOnClickListener(v -> guard("test kartica", () -> {
+            Card c = testCard();
+            log("TEST " + c.describe());
+            sender.enqueue(c);
+            refreshStatus();
+        }));
+        row3.addView(test, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button clear = new Button(this);
+        clear.setText("Očisti log");
+        clear.setOnClickListener(v -> guard("čišćenje loga", () -> {
+            logBuf.setLength(0);
+            logView.setText("");
+        }));
+        Button share = new Button(this);
+        share.setText("Pošalji log");
+        share.setOnClickListener(v -> guard("deljenje loga", this::shareCrashLog));
+        row3.addView(share, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row3.addView(clear, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(row3);
+
+        statusView = new TextView(this);
+        statusView.setTextSize(15);
+        statusView.setPadding(0, dp(6), 0, dp(6));
+        root.addView(statusView);
+
+        ScrollView scroll = new ScrollView(this);
+        logView = new TextView(this);
+        logView.setTextSize(11);
+        logView.setHorizontallyScrolling(false);
+        scroll.addView(logView);
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        return root;
+    }
+
+    /**
+     * Finds the MeOS TCP port in the phone's own /24. Needed because the same machine can answer on
+     * several addresses and only the one in the phone's subnet survives the return path.
+     */
+    private void findMeos() {
+        int port = portOf();
+        log("tražim MeOS na portu " + port + " u mojoj mreži...");
+        new Thread(() -> {
+            java.util.List<String> mine = new java.util.ArrayList<>();
+            try {
+                for (java.util.Enumeration<java.net.NetworkInterface> en =
+                     java.net.NetworkInterface.getNetworkInterfaces(); en.hasMoreElements(); ) {
+                    java.net.NetworkInterface ni = en.nextElement();
+                    if (!ni.isUp() || ni.isLoopback()) continue;
+                    for (java.net.InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                        java.net.InetAddress a = ia.getAddress();
+                        if (a == null || a.getAddress().length != 4) continue;
+                        String ip = a.getHostAddress();
+                        int slash = ip.lastIndexOf('.');
+                        if (slash > 0) mine.add(ip.substring(0, slash + 1));
+                    }
+                }
+            } catch (Exception e) {
+                ui.post(() -> log("ne mogu da pročitam mrežne interfejse: " + e));
+                return;
+            }
+            if (mine.isEmpty()) {
+                ui.post(() -> log("nema IPv4 adrese — jesi li na WiFi?"));
+                return;
+            }
+            final String prefix = mine.get(0);
+            ui.post(() -> log("moja mreža: " + prefix + "0/24"));
+            java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(64);
+            java.util.List<java.util.concurrent.Future<String>> fs = new java.util.ArrayList<>();
+            for (int i = 1; i < 255; i++) {
+                final String host = prefix + i;
+                fs.add(ex.submit(() -> {
+                    java.net.Socket s = new java.net.Socket();
+                    try {
+                        s.connect(new java.net.InetSocketAddress(host, port), 250);
+                        return host;
+                    } catch (Exception e) {
+                        return null;
+                    } finally {
+                        try { s.close(); } catch (Exception ignored) { }
+                    }
+                }));
+            }
+            final String[] found = {null};
+            for (java.util.concurrent.Future<String> f : fs) {
+                try {
+                    String r = f.get();
+                    if (r != null && !r.equals(prefix + "1")) found[0] = r;
+                } catch (Exception ignored) { }
+            }
+            ex.shutdownNow();
+            ui.post(() -> {
+                if (found[0] == null) {
+                    log("nijedan host u " + prefix + "0/24 ne sluša na " + port
+                            + " — proveri da je MeOS TCP startovan i da si na istoj mreži");
+                } else {
+                    hostField.setText(found[0]);
+                    log("našao MeOS na " + found[0] + ":" + port + " — upisano u polje");
+                    sender.configure(found[0], port);
+                    sender.probe();
+                    refreshStatus();
+                }
+            });
+        }, "meos-find").start();
+    }
+
+    /** Runs a UI action so a bug reports itself in the log instead of killing the app mid-event. */
+    private void guard(String what, Runnable action) {
+        try {
+            action.run();
+        } catch (Throwable t) {
+            log("GREŠKA (" + what + "): " + t);
+            t.printStackTrace();
+        }
+    }
+
+    /** Share sheet for the crash log: no adb needed, the user just sends it to Telegram. */
+    private void shareCrashLog() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("SI Bridge ").append(VERSION).append(" log\n");
+        sb.append("MeOS: ").append(meosState).append("\n");
+        sb.append("stanica: ").append(bleState).append("\n\n");
+        try {
+            java.io.File f = new java.io.File(getFilesDir(), "crash.txt");
+            if (f.exists()) {
+                byte[] b = new byte[(int) Math.min(f.length(), 20000)];
+                java.io.FileInputStream in = new java.io.FileInputStream(f);
+                int n = in.read(b);
+                in.close();
+                sb.append("--- crash.txt ---\n").append(new String(b, 0, Math.max(n, 0), "UTF-8")).append('\n');
+            }
+        } catch (Throwable ignored) { }
+        sb.append("--- log ---\n").append(logBuf);
+        android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_SEND);
+        i.setType("text/plain");
+        i.putExtra(android.content.Intent.EXTRA_SUBJECT, "SI Bridge " + VERSION + " log");
+        i.putExtra(android.content.Intent.EXTRA_TEXT, sb.toString());
+        startActivity(android.content.Intent.createChooser(i, "Pošalji log"));
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+
+    // ------------------------------------------------------------- permissions
+
+    private String[] neededPermissions() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            return new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT};
+        }
+        return new String[]{Manifest.permission.ACCESS_FINE_LOCATION};
+    }
+
+    private boolean hasPermissions() {
+        for (String p : neededPermissions()) {
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) return false;
+        }
+        return true;
+    }
+
+    private void requestNeededPermissions() {
+        if (hasPermissions()) return;
+        requestPermissions(neededPermissions(), REQ_PERMS);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_PERMS) return;
+        boolean ok = grantResults.length > 0;
+        for (int g : grantResults) if (g != PackageManager.PERMISSION_GRANTED) ok = false;
+        log(ok ? "Dozvole date" : "Dozvole nisu date — skeniranje neće raditi");
+    }
+
+    // -------------------------------------------------------- BleClient.Listener
+
+    @Override
+    public void onLog(String line) {
+        log(line);
+    }
+
+    @Override
+    public void onState(String state) {
+        bleState = state;
+        refreshStatus();
+    }
+
+    @Override
+    public void onStationInfo(String info) {
+        log(info);
+    }
+
+    @Override
+    public void onCard(Card card) {
+        String key = card.key();
+        if (seenKeys.contains(key)) {
+            log("duplikat kartice " + card.cardNumber + " — preskačem");
+            ble.sendFeedback(true);
+            return;
+        }
+        seenKeys.add(key);
+
+        String host = hostField.getText().toString().trim();
+        if (host.isEmpty()) {
+            log("MeOS IP nije upisan — kartica ostaje u redu, ne pokušavam slanje");
+        } else {
+            sender.configure(host, portOf());
+        }
+        boolean queued = sender.enqueue(card);
+        ble.sendFeedback(queued);
+        log("kartica #" + card.cardNumber + " -> red (" + sender.pendingCount() + ")");
+        refreshStatus();
+    }
+
+    // ------------------------------------------------------- MeosSender.Listener
+
+    @Override
+    public void onSent(Card card) {
+        sentCount++;
+        meosState = "poslato, bez ACK-a";
+        log("MeOS  POSLATO #" + card.cardNumber + " (" + card.punches.size()
+                + " punčeva). MeOS ne potvrđuje prijem — ako se ne vidi u MeOS-u, problem je na MeOS strani.");
+        refreshStatus();
+    }
+
+    @Override
+    public void onSendFailed(Card card, String reason) {
+        meosState = "NIJE poslato: " + reason;
+        log("MeOS  NIJE POSLATO #" + card.cardNumber + ": " + reason + " — kartica ostaje u redu");
+        refreshStatus();
+    }
+
+    @Override
+    public void onSkipped(Card card, String reason) {
+        log("MeOS  preskočena #" + card.cardNumber + ": " + reason);
+        refreshStatus();
+    }
+
+    @Override
+    public void onQueueChanged(List<Card> pending) {
+        store.save(pending);
+        refreshStatus();
+    }
+
+    @Override
+    public void onConnection(String state) {
+        meosState = state;
+        log("TCP  " + state);
+        refreshStatus();
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private int portOf() {
+        try {
+            return Integer.parseInt(portField.getText().toString().trim());
+        } catch (Exception e) {
+            return 10000;
+        }
+    }
+
+    private void refreshStatus() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            ui.post(this::refreshStatus);
+            return;
+        }
+        if (statusView == null) return;
+        statusView.setText("SI Bridge " + VERSION + "\nstanica: " + bleState
+                + "\nMeOS: " + meosState + "   (" + hostField.getText().toString().trim()
+                + ":" + portOf() + ")"
+                + "\nu redu: " + sender.pendingCount() + "    poslato: " + sentCount);
+    }
+
+    private void log(String line) {
+        // BLE callbacks arrive on binder threads, the TCP worker has its own thread: views are main-only.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            ui.post(() -> log(line));
+            return;
+        }
+        String stamped = String.format("%tH:%tM:%tS  ", System.currentTimeMillis(),
+                System.currentTimeMillis(), System.currentTimeMillis()) + line;
+        logBuf.append(stamped).append('\n');
+        if (logBuf.length() > 40000) logBuf.delete(0, 8000);
+        if (logView != null) logView.setText(logBuf);
+    }
+
+    /** Synthetic card for testing the MeOS side without the station. */
+    private Card testCard() {
+        Card c = new Card();
+        c.cardNumber = 999001;
+        c.family = Card.FAMILY_SI8;
+        long base = 10L * 3600 * 1000;      // 10:00:00
+        c.punches.add(punch(Card.TYPE_START, 1, base));
+        c.punches.add(punch(Card.TYPE_CONTROL, 31, base + 8L * 60 * 1000 + 15000));
+        c.punches.add(punch(Card.TYPE_CONTROL, 32, base + 17L * 60 * 1000 + 40000));
+        c.punches.add(punch(Card.TYPE_CONTROL, 33, base + 26L * 60 * 1000));
+        c.punches.add(punch(Card.TYPE_FINISH, 2, base + 37L * 60 * 1000 + 12500));
+        return c;
+    }
+
+    private Card.Punch punch(int type, int code, long ms) {
+        Card.Punch p = new Card.Punch();
+        p.type = type;
+        p.code = code;
+        p.timeMs = ms;
+        return p;
+    }
+
+    /** Writes uncaught exceptions to files/crash.txt so a field crash can be diagnosed later. */
+    private void installCrashHandler() {
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        final java.io.File dir = getFilesDir();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try {
+                java.io.StringWriter sw = new java.io.StringWriter();
+                e.printStackTrace(new java.io.PrintWriter(sw));
+                java.io.File f = new java.io.File(dir, "crash.txt");
+                java.io.FileOutputStream out = new java.io.FileOutputStream(f, true);
+                out.write((new java.util.Date().toString() + "  thread=" + t.getName() + "\n"
+                        + sw.toString() + "\n----\n").getBytes("UTF-8"));
+                out.close();
+            } catch (Throwable ignored) { }
+            if (previous != null) previous.uncaughtException(t, e);
+        });
+    }
+
+    private void showPreviousCrash() {
+        try {
+            java.io.File f = new java.io.File(getFilesDir(), "crash.txt");
+            if (!f.exists()) return;
+            long len = f.length();
+            try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+                long start = Math.max(0, len - 2500);
+                raf.seek(start);
+                byte[] buf = new byte[(int) (len - start)];
+                raf.readFully(buf);
+                log("PREthodni crash (files/crash.txt):\n" + new String(buf, "UTF-8"));
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        try { ble.disconnect(); } catch (Exception ignored) { }
+        try { sender.stop(); } catch (Exception ignored) { }
+    }
+}

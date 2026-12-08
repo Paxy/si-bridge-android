@@ -1,0 +1,21 @@
+# Gradle / Android
+.gradle/
+build/
+app/build/
+local.properties
+captures/
+*.iml
+.idea/
+.externalNativeBuild/
+.cxx/
+
+# Signing material — never commit keys or passwords
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
